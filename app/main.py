@@ -1028,8 +1028,6 @@ class ChatResponse(BaseModel):
     search_note: str = ""
     # The phrase that was searched (shown above the answer, like "Searched the web: ...").
     search_query: str = ""
-    # The chat AI decides whether this reply is finished text to copy/insert. None = no decision (older servers).
-    wants_actions: Optional[bool] = None
 
 
 # Deliberately short: every token here is context budget taken away from the actual conversation, and the
@@ -1038,11 +1036,7 @@ CHAT_SYSTEM_PROMPT = (
     f"You are {identity.ASSISTANT_NAME}, the AI assistant built into the AKZSA keyboard app. " + identity.IDENTITY_RULE + " "
     "Be helpful, friendly and brief, and reply in the language the person writes in (including Hinglish). "
     "When asked to write something (a letter, email, message, reply, caption...), reply with only the finished text, "
-    "ready to be inserted, with no extra commentary before or after it. If key details are missing, ask one short question first. "
-    "COPY TAG: start your reply with the exact tag [[COPY]] on its own first line ONLY when the reply is a finished piece of writing "
-    "the person will paste somewhere or keep: a message, wish, greeting, letter, email, report, essay, article, speech, caption, poem, "
-    "summary or any other write-up they asked you to compose. For normal answers, explanations, facts, greetings, small talk, "
-    "or when you are asking a question, never use the tag."
+    "ready to be inserted, with no extra commentary before or after it. If key details are missing, ask one short question first."
 )
 
 
@@ -1291,15 +1285,6 @@ async def ai_chat_decide(
     return ChatDecideResponse(search=need, query=(websearch.build_query(query or last.content) if need else ""))
 
 
-_COPY_TAG_RE = re.compile(r"\[\[\s*COPY\s*\]\]", re.IGNORECASE)
-
-
-def _split_copy_tag(reply: str) -> Tuple[str, bool]:
-    """The chat AI marks a reply that is finished text to paste somewhere with [[COPY]]. Returns (clean reply, wants_actions)."""
-    wants = bool(_COPY_TAG_RE.search(reply))
-    return _COPY_TAG_RE.sub("", reply).strip(), wants
-
-
 @app.post("/v1/ai/chat", response_model=ChatResponse)
 async def ai_chat(
     request: ChatRequest,
@@ -1389,11 +1374,8 @@ async def ai_chat(
                 continue
             raise HTTPException(status_code=502, detail="The AI provider returned an invalid response.")
         if reply:
-            reply, wants_actions = _split_copy_tag(reply)
-            guarded = identity.guard_chat_reply(reply)
-            if guarded != reply:
-                reply, wants_actions = guarded, False
-            return ChatResponse(reply=reply, model=GROQ_MODEL, sources=sources, searched=searched, search_note=search_note, search_query=search_query, wants_actions=wants_actions)
+            reply = identity.guard_chat_reply(reply)
+            return ChatResponse(reply=reply, model=GROQ_MODEL, sources=sources, searched=searched, search_note=search_note, search_query=search_query)
         logger.warning("Chat reply was empty (attempt=%s)", attempt)
     raise HTTPException(status_code=502, detail="The AI returned no reply. Please retry.")
 
